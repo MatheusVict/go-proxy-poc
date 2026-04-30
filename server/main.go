@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"sync/atomic"
@@ -13,7 +14,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Println("Backend destination running at 9090")
+	log.Println("Backend escutando em :9090 – ecoa e imprime as mensagens")
 
 	var requestCount uint64
 	go func() {
@@ -21,22 +22,35 @@ func main() {
 			time.Sleep(time.Second)
 			current := atomic.SwapUint64(&requestCount, 0)
 			if current > 0 {
-				log.Printf("[i] Backend handled %d requests in the last second", current)
+				log.Printf("[i] Backend processou %d requisições no último segundo", current)
 			}
 		}
 	}()
 
 	for {
-		c, err := l.Accept()
+		conn, err := l.Accept()
 		if err != nil {
 			continue
 		}
-
 		atomic.AddUint64(&requestCount, 1)
 
-		go func(conn net.Conn) {
-			defer conn.Close()
-			fmt.Fprintln(conn, "message received from destiny")
-		}(c)
+		go func(c net.Conn) {
+			defer c.Close()
+
+			// Lê tudo o que chegar até o cliente/proxy fechar o lado de escrita
+			data, err := io.ReadAll(c)
+			if err != nil {
+				log.Printf("Erro ao ler do proxy: %v", err)
+				return
+			}
+
+			// Imprime no terminal do servidor
+			fmt.Printf("Recebido: %s\n", string(data))
+
+			// Ecoa de volta os mesmos dados
+			if _, err := c.Write(data); err != nil {
+				log.Printf("Erro ao ecoar: %v", err)
+			}
+		}(conn)
 	}
 }
