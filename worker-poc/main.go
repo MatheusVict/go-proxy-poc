@@ -52,26 +52,40 @@ func main() {
 func tunnel(src net.Conn) {
 	defer src.Close()
 
+	clientAddr := src.RemoteAddr().String()
+	log.Printf("[+] New Connection from: %s", clientAddr)
+	defer log.Printf("[-] Connection closed for: %s", clientAddr)
+
 	src.SetDeadline(time.Now().Add(10 * time.Second))
 
 	dst, err := net.DialTimeout("tcp", "localhost:9090", 2*time.Second)
 	if err != nil {
+		log.Printf("[!] Failed to dial backend for %s: %v", clientAddr, err)
 		return
 	}
 	defer dst.Close()
+	log.Printf("[*] Proxying: %s <-> %s", clientAddr, dst.RemoteAddr().String())
+
 	dst.SetDeadline(time.Now().Add(10 * time.Second))
 	var wg sync.WaitGroup
 	wg.Add(2)
 
-	cp := func(target, source net.Conn) {
+	cp := func(target, source net.Conn, direction string) {
 		defer wg.Done()
 		buf := bufferPool.Get().([]byte)
 		defer bufferPool.Put(buf)
-		io.CopyBuffer(target, source, buf)
+
+		bytesCopied, err := io.CopyBuffer(target, source, buf)
+		if err != nil && err != io.EOF {
+			log.Printf("[~] Stream error (%s): %v", direction, err)
+		} else {
+
+			log.Printf("[i] Stream finished (%s): %d bytes transferred", direction, bytesCopied)
+		}
 	}
 
-	go cp(dst, src)
-	go cp(src, dst)
+	go cp(dst, src, "client -> backend")
+	go cp(src, dst, "backend -> client")
 
 	wg.Wait()
 }
